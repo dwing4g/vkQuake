@@ -284,6 +284,7 @@ OBJS := \
 	renderer/efrag.o \
 	renderer/fog.o \
 	renderer/heap.o \
+	renderer/l10n.o \
 	renderer/light.o \
 	renderer/mesh.o \
 	renderer/misc.o \
@@ -409,6 +410,13 @@ $(eval $(call SHADER_VARIANT,update_lightmap_10bit_comp,update_lightmap.comp,-DU
 $(eval $(call SHADER_VARIANT,update_lightmap_10bit_rt_comp,update_lightmap.comp,-DUSE_10BIT=1 -DRAY_QUERIES=1))
 
 sinclude $(SHADER_OBJS:%.o=../Shaders/Compiled/$(GLSLANG_OUT_FOLDER)/%.d)
+
+FONT_FILES := qconfont.kfont qconfont.png
+
+$(DEFAULT_TARGET): | $(FONT_FILES)
+
+$(FONT_FILES): %: ../Misc/%
+	cp "$<" "$@"
 
 .PHONY:	clean debug release
 .DEFAULT_GOAL := $(DEFAULT_TARGET)

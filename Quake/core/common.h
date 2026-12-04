@@ -197,6 +197,15 @@ char *q_strupr (char *str);
 /* writes the UTF-8 encoding of the code point; returns bytes written (up to 4) or 0 on error */
 size_t UTF8_WriteCodePoint (char *dst, size_t maxbytes, uint32_t codepoint);
 
+/* reads one UTF-8 code point and advances *src; returns U+FFFD for invalid input or 0 at NUL without advancing */
+uint32_t UTF8_ReadCodePoint (const char **src);
+
+/* Reads a UTF-8 code point, falling back to a single Quake glyph byte on invalid input. */
+uint32_t UTF8_ReadGlyph (const char **text);
+
+/* Returns the byte length of a UTF-8 prefix that fits without splitting a code point. */
+size_t UTF8_PrefixBytes (const char *text, size_t maxbytes);
+
 /* returns the number of bytes needed to encode the code point using UTF-8 (max 4), or 0 for an invalid code point */
 size_t UTF8_CodePointLength (uint32_t codepoint);
 
@@ -259,7 +268,7 @@ typedef struct
 qboolean COM_ParseLine (const char **str, stringview_t *line);
 qboolean COM_ParseMutableLine (char **str, char **line);
 
-int	 COM_WordLength (const char *text);
+/* Advances to the next wrapped line and returns the number of glyphs on this line. */
 int	 COM_AdvanceLineWrapped (const char **text, int maxchars);
 void COM_WordWrap (char *dst, const char *src, size_t dstsize, int maxcols);
 

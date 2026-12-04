@@ -113,7 +113,7 @@ debug:
 
 clean:
 	make -C ../Misc/vq_pak clean
-	$(RM) $(OBJS) $(OBJS:.o=.d) *.o *.d $(DEFAULT_TARGET) \
+	$(RM) $(OBJS) $(OBJS:.o=.d) *.o *.d $(DEFAULT_TARGET) $(FONT_FILES) \
 	../Shaders/Compiled/$(GLSLANG_OUT_FOLDER)/*.c \
 	../Shaders/Compiled/$(GLSLANG_OUT_FOLDER)/*.spv \
 	../Shaders/Compiled/$(GLSLANG_OUT_FOLDER)/*.d
@@ -127,3 +127,4 @@ INSTALL_PROGRAM ?= $(INSTALL)
 INSTALL_DATA ?= ${INSTALL} -m 644
 install: vkquake
 	$(INSTALL_PROGRAM) $(CURDIR)/vkquake $(DESTDIR)$(bindir)/vkquake
+	$(INSTALL_DATA) $(FONT_FILES) "$(DESTDIR)$(bindir)"

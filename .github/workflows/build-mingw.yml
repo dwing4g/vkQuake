@@ -41,3 +41,5 @@ jobs:
             Quake/*.exe
             Quake/*.dll
             Quake/curl-LICENSE.txt
+            Quake/qconfont.kfont
+            Quake/qconfont.png

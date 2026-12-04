@@ -530,7 +530,7 @@ size_t UTF8_FromQuake (char *dst, size_t maxbytes, const char *src)
 	return j;
 }
 
-static uint32_t UTF8_ReadCodePoint (const char **src)
+uint32_t UTF8_ReadCodePoint (const char **src)
 {
 	const char *text = *src;
 	uint32_t	code, mask, i;
@@ -583,6 +583,29 @@ static uint32_t UTF8_ReadCodePoint (const char **src)
 	}
 
 	return code;
+}
+
+uint32_t UTF8_ReadGlyph (const char **text)
+{
+	const char *start = *text;
+	uint32_t glyph = UTF8_ReadCodePoint (text);
+	// Legacy Quake text can contain raw font indices.
+	if (glyph == UNICODE_UNKNOWN && (*text - start != 3 || memcmp (start, "\xef\xbf\xbd", 3)))
+	{
+		*text = start + 1;
+		return (byte)*start;
+	}
+	return glyph;
+}
+
+size_t UTF8_PrefixBytes (const char *text, size_t maxbytes)
+{
+	size_t len = 0;
+	while (len < maxbytes && text[len])
+		++len;
+	while (len && ((byte)text[len] & 0xc0) == 0x80)
+		--len;
+	return len;
 }
 
 size_t UTF8_ToQuake (char *dst, size_t maxbytes, const char *src)
@@ -1632,109 +1655,92 @@ static void	   COM_SetupNullState (void)
 	nullentitystate.solidsize = ES_SOLID_NOT;
 }
 
-/*
-================
-COM_WordLength
-================
-*/
-int COM_WordLength (const char *text)
+// Reports both the character count and the byte boundary before a skipped separator.
+static int COM_AdvanceWrappedLine (const char **text, int maxcols, const char **line_end)
 {
-	const char *start = text;
-	while (*text && !q_isspace (*text))
-		text++;
-	return text - start;
-}
-
-/*
-================
-COM_AdvanceLineWrapped
-
-Advances text by as much as possible until the maxchars limit is hit,
-avoiding splitting words if possible.
-
-Returns the length of the consumed text, excluding a potential trailing space or newline.
-================
-*/
-int COM_AdvanceLineWrapped (const char **text, int maxchars)
-{
-	const char *str = *text;
-	int			i;
-
-	for (i = 0; i < maxchars && str[i]; /**/)
+	const char *p = *text;
+	const char *next;
+	qboolean after_space = true;
+	int cols = 0;
+	for (;; ++cols)
 	{
-		if (str[i] == '\n')
+		next = p;
+		uint32_t glyph = UTF8_ReadGlyph (&next);
+		qboolean space = q_isspace (glyph);
+		if (!glyph || glyph == '\n' || cols >= maxcols)
 		{
-			*text += i + 1;
-			return i;
+			if (!space)
+				next = p;
+			break;
 		}
 
-		// new word
-		if (!q_isspace (str[i]) && (i == 0 || q_isspace (str[i - 1])))
+		if (cols && after_space && !space)
 		{
-			int len = COM_WordLength (str + i);
-			// split word if longer than given limit
-			if (len > maxchars)
+			const char *word = next;
+			int wordcols = 1;
+			while (wordcols <= maxcols && (glyph = UTF8_ReadGlyph (&word)) && !q_isspace (glyph))
+				++wordcols;
+			if (wordcols <= maxcols && wordcols > maxcols - cols)
 			{
-				*text += maxchars;
-				return maxchars;
+				next = p;
+				break;
 			}
-			// not enough space left? push word to next line
-			if (i + len > maxchars)
-			{
-				*text += i;
-				return i;
-			}
-			// word fits, continue
-			i += len;
 		}
-		else
-			i++;
+		after_space = space;
+		p = next;
 	}
 
-	// avoid starting next line with a space
-	*text += i + (q_isspace (str[i]) ? 1 : 0);
+	*line_end = p;
+	*text = next;
+	return cols;
+}
 
-	return i;
+int COM_AdvanceLineWrapped (const char **text, int maxchars)
+{
+	const char *end;
+	return COM_AdvanceWrappedLine (text, maxchars, &end);
 }
 
 /*
 ================
 COM_WordWrap
 
-Copies src to dst by word-wrapping lines longer than maxcols, preserving existing linefeeds.
+Copies src to dst by word-wrapping lines longer than maxcols UTF-8 characters, preserving existing linefeeds.
 If maxcols <= 0 no wrapping is performed (plain string copy).
 dst is always NUL terminated if dstsize > 0.
 ================
 */
 void COM_WordWrap (char *dst, const char *src, size_t dstsize, int maxcols)
 {
-	size_t ofs;
+	if (!dstsize)
+		return;
+	--dstsize; // reserve space for terminating NUL
 
 	if (maxcols <= 0)
 	{
-		q_strlcpy (dst, src, dstsize);
+		size_t bytes = UTF8_PrefixBytes (src, dstsize);
+		memcpy (dst, src, bytes);
+		dst[bytes] = '\0';
 		return;
 	}
 
-	if (!dstsize)
-		return;
-	// reserve space for terminating NUL
-	--dstsize;
-
-	ofs = 0;
-	while (*src)
+	size_t ofs = 0;
+	while (*src && ofs < dstsize)
 	{
 		const char *start = src;
-		size_t		len = (size_t)COM_AdvanceLineWrapped (&src, maxcols);
-		size_t		remaining = dstsize - ofs;
-		len = q_min (len, remaining);
-		memcpy (dst + ofs, start, len);
-		ofs += len;
-		if (ofs + 1 < dstsize && *src)
-			dst[ofs++] = '\n';
+		const char *end;
+		COM_AdvanceWrappedLine (&src, maxcols, &end);
+		size_t len = end - start;
+		size_t room = dstsize - ofs;
+		size_t bytes = len <= room ? len : UTF8_PrefixBytes (start, room);
+		memcpy (dst + ofs, start, bytes);
+		ofs += bytes;
+		if (bytes < len || !*src || ofs + 1 >= dstsize)
+			break;
+		dst[ofs++] = '\n';
 	}
 
-	dst[ofs++] = '\0';
+	dst[ofs] = '\0';
 }
 
 /*
@@ -4125,13 +4131,19 @@ LOC_GetRawString
 Returns localized string if available, or NULL otherwise
 ================
 */
+extern const char *L10n_TranslateByKey (const char *key);
 const char *LOC_GetRawString (const char *key)
 {
 	unsigned pos, end;
+	const char *r;
 
 	if (!localization.numindices || !key || !*key || *key != '$')
 		return NULL;
 	key++;
+
+	r = L10n_TranslateByKey (key);
+	if (r)
+		return r;
 
 	pos = COM_HashString (key) % localization.numindices;
 	end = pos;

@@ -27,6 +27,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 enum srcformat;
 
 byte	*Image_LoadImage (const char *name, int *width, int *height, enum srcformat *fmt, unsigned int min_path_id);
+byte	*Image_LoadRGBAFile (const char *path, int *width, int *height);
 qboolean Image_IsSupportedExtension (const char *ext);
 void	 Image_GetLMPSize (const char *name, int *width, int *height);
 

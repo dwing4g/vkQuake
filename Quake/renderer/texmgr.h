@@ -103,6 +103,8 @@ extern unsigned int d_8to24table_fbright[256];
 extern unsigned int d_8to24table_nobright[256];
 extern unsigned int d_8to24table_conchars[256];
 
+void TexMgr_ConvertConchars (const byte *in, unsigned int *out, int width, int height);
+
 // TEXTURE MANAGER
 
 void		 TexMgr_InitHeap ();

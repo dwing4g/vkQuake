@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // draw.c -- 2d drawing
 
 #include "quakedef.h"
+#include "l10n.h"
 
 extern cvar_t scr_style;
 
@@ -35,7 +36,6 @@ cvar_t scr_guifilter = {"scr_guifilter", "0", CVAR_ARCHIVE};
 qpic_t *draw_disc;
 qpic_t *draw_backtile;
 
-gltexture_t *char_texture;		// johnfitz
 qpic_t		*pic_ovr, *pic_ins; // johnfitz -- new cursor handling
 qpic_t		*pic_nul;			// johnfitz -- for missing gfx, don't crash
 
@@ -475,17 +475,7 @@ Draw_LoadPics -- johnfitz
 */
 static void Draw_LoadPics (void)
 {
-	byte		*data;
-	src_offset_t offset;
-	lumpinfo_t	*info;
-
-	data = (byte *)W_GetLumpName ("conchars", &info);
-	if (!data)
-		Sys_Error ("Draw_LoadPics: couldn't load conchars");
-	offset = (src_offset_t)data - (src_offset_t)wad_base;
-	char_texture = TexMgr_LoadImage (
-		NULL, WADFILENAME ":conchars", 128, 128, SRC_INDEXED, data, WADFILENAME, offset, TEXPREF_ALPHA | TEXPREF_NEAREST | TEXPREF_NOPICMIP | TEXPREF_CONCHARS);
-
+	L10n_Init ();
 	draw_disc = Draw_PicFromWad ("disc");
 	draw_backtile = Draw_PicFromWad ("backtile");
 }
@@ -589,21 +579,17 @@ void GL_SetCanvasColor (float r, float g, float b, float a)
 Draw_FillCharacterQuad
 ================
 */
-static void Draw_FillCharacterQuadScaled (float x, float y, float scale, char num, draw_pic_vertex_t *output, int rotation)
+static void Draw_FillCharacterQuad (float x, float y, float size, uint32_t glyph, draw_pic_vertex_t *output, unsigned rotation)
 {
-	const int	glyph = (unsigned char)num;
-	const int	row = glyph >> 4;
-	const int	col = glyph & 15;
-	const float st_size = 1.0f / 16.0f;
+	float uv[4];
+	L10n_GetGlyph (glyph, uv);
 	// Fixes sampling into previous/next character because of float rounding
-	const float texel_offset = 0.001f;
-	const float frow = row * st_size;
-	const float fcol = col * st_size;
+	const float s_offset = 0.128f / (float)uchar_texture->width;
+	const float t_offset = 0.128f / (float)uchar_texture->height;
 
 	draw_pic_vertex_t corner_verts[4];
 	memset (&corner_verts, 255, sizeof (corner_verts));
 
-	const float size = CHARACTER_SIZE * scale;
 	float		texcoords[4][2] = {
 		  {x, y},
 		  {x + size, y},
@@ -615,35 +601,32 @@ static void Draw_FillCharacterQuadScaled (float x, float y, float scale, char nu
 	{
 		for (int j = 0; j < 4; ++j)
 			corner_verts[i].color[j] = (byte)(canvas_color[j] * (j == 3 ? draw_opacity : 1.0f) * 255.0f);
-		corner_verts[i].texture_region[0] = fcol;
-		corner_verts[i].texture_region[1] = frow;
-		corner_verts[i].texture_region[2] = fcol + st_size;
-		corner_verts[i].texture_region[3] = frow + st_size;
+		memcpy (corner_verts[i].texture_region, uv, sizeof (corner_verts[i].texture_region));
 	}
 
 	corner_verts[0].position[0] = texcoords[(rotation + 0) % 4][0];
 	corner_verts[0].position[1] = texcoords[(rotation + 0) % 4][1];
 	corner_verts[0].position[2] = 0.0f;
-	corner_verts[0].texcoord[0] = fcol + texel_offset;
-	corner_verts[0].texcoord[1] = frow + texel_offset;
+	corner_verts[0].texcoord[0] = uv[0] + s_offset;
+	corner_verts[0].texcoord[1] = uv[1] + t_offset;
 
 	corner_verts[1].position[0] = texcoords[(rotation + 1) % 4][0];
 	corner_verts[1].position[1] = texcoords[(rotation + 1) % 4][1];
 	corner_verts[1].position[2] = 0.0f;
-	corner_verts[1].texcoord[0] = fcol + st_size - texel_offset;
-	corner_verts[1].texcoord[1] = frow + texel_offset;
+	corner_verts[1].texcoord[0] = uv[2] - s_offset;
+	corner_verts[1].texcoord[1] = uv[1] + t_offset;
 
 	corner_verts[2].position[0] = texcoords[(rotation + 2) % 4][0];
 	corner_verts[2].position[1] = texcoords[(rotation + 2) % 4][1];
 	corner_verts[2].position[2] = 0.0f;
-	corner_verts[2].texcoord[0] = fcol + st_size - texel_offset;
-	corner_verts[2].texcoord[1] = frow + st_size - texel_offset;
+	corner_verts[2].texcoord[0] = uv[2] - s_offset;
+	corner_verts[2].texcoord[1] = uv[3] - t_offset;
 
 	corner_verts[3].position[0] = texcoords[(rotation + 3) % 4][0];
 	corner_verts[3].position[1] = texcoords[(rotation + 3) % 4][1];
 	corner_verts[3].position[2] = 0.0f;
-	corner_verts[3].texcoord[0] = fcol + texel_offset;
-	corner_verts[3].texcoord[1] = frow + st_size - texel_offset;
+	corner_verts[3].texcoord[0] = uv[0] + s_offset;
+	corner_verts[3].texcoord[1] = uv[3] - t_offset;
 
 	output[0] = corner_verts[0];
 	output[1] = corner_verts[1];
@@ -651,11 +634,6 @@ static void Draw_FillCharacterQuadScaled (float x, float y, float scale, char nu
 	output[3] = corner_verts[2];
 	output[4] = corner_verts[3];
 	output[5] = corner_verts[0];
-}
-
-static void Draw_FillCharacterQuad (float x, float y, char num, draw_pic_vertex_t *output, int rotation)
-{
-	Draw_FillCharacterQuadScaled (x, y, 1.0f, num, output, rotation);
 }
 
 typedef enum
@@ -695,30 +673,57 @@ static void Draw_BindPicState (cb_context_t *cbx, gltexture_t *texture, qboolean
 		cbx->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vulkan_globals.gui_pipeline_layout.handle, 0, countof (descriptor_sets), descriptor_sets, 0, NULL);
 }
 
+static void Draw_BindTextState (cb_context_t *cbx, qboolean has_unicode)
+{
+	const qboolean alpha_blend = (has_unicode && uchar_texture->source_format == SRC_RGBA) || canvas_color[3] * draw_opacity < 1.0f;
+	Draw_BindPicState (cbx, uchar_texture, alpha_blend, Draw_GetTextFilter ());
+}
+
+static int Draw_CountTextVertices (const char *str, int *length)
+{
+	int num_verts = 0, num_chars = 0;
+	uint32_t glyph;
+	while ((glyph = UTF8_ReadCodePoint (&str)))
+	{
+		if (glyph != ' ')
+			num_verts += 6;
+		++num_chars;
+	}
+	if (length)
+		*length = num_chars;
+	return num_verts;
+}
+
 /*
 ================
 Draw_Character
 ================
 */
-void Draw_Character (cb_context_t *cbx, float x, float y, int num)
+void Draw_Character (cb_context_t *cbx, float x, float y, int glyph)
+{
+	Draw_CharacterRotated (cbx, x, y, glyph, 0);
+}
+
+void Draw_CharacterRotated (cb_context_t *cbx, float x, float y, int glyph, unsigned rotation)
 {
 	// The menu canvas extends above y=0; let the viewport clip its text.
 	if (cbx->current_canvas != CANVAS_MENU && y <= -CHARACTER_SIZE)
 		return; // totally off screen
 
-	const int rotation = (num / 256) % 4;
-	num &= 255;
+	// Legacy callers can pass signed char values for the upper half of conchars.
+	if (glyph < 0)
+		glyph = (byte)glyph;
 
-	if (num == 32)
+	if (glyph == ' ')
 		return; // don't waste verts on spaces
 
 	VkBuffer		   buffer;
 	VkDeviceSize	   buffer_offset;
 	draw_pic_vertex_t *vertices = (draw_pic_vertex_t *)R_VertexAllocate (6 * sizeof (*vertices), &buffer, &buffer_offset);
-	Draw_FillCharacterQuad (x, y, (char)num, vertices, rotation);
+	Draw_FillCharacterQuad (x, y, CHARACTER_SIZE, (uint32_t)glyph, vertices, rotation);
 
 	vulkan_globals.vk_cmd_bind_vertex_buffers (cbx->cb, 0, 1, &buffer, &buffer_offset);
-	Draw_BindPicState (cbx, char_texture, canvas_color[3] * draw_opacity < 1.0f, Draw_GetTextFilter ());
+	Draw_BindTextState (cbx, glyph >= 256);
 	vulkan_globals.vk_cmd_draw (cbx->cb, 6, 1, 0, 0);
 }
 
@@ -729,34 +734,7 @@ Draw_String
 */
 void Draw_String (cb_context_t *cbx, float x, float y, const char *str)
 {
-	int			num_verts = 0;
-	int			i;
-	const char *tmp;
-
-	if (cbx->current_canvas != CANVAS_MENU && y <= -CHARACTER_SIZE)
-		return; // totally off screen
-
-	for (tmp = str; *tmp != 0; ++tmp)
-		if (*tmp != 32)
-			num_verts += 6;
-
-	VkBuffer		   buffer;
-	VkDeviceSize	   buffer_offset;
-	draw_pic_vertex_t *vertices = (draw_pic_vertex_t *)R_VertexAllocate (num_verts * sizeof (*vertices), &buffer, &buffer_offset);
-
-	for (i = 0; *str != 0; ++str)
-	{
-		if (*str != 32)
-		{
-			Draw_FillCharacterQuad (x, y, *str, vertices + i * 6, 0);
-			i++;
-		}
-		x += CHARACTER_SIZE;
-	}
-
-	vulkan_globals.vk_cmd_bind_vertex_buffers (cbx->cb, 0, 1, &buffer, &buffer_offset);
-	Draw_BindPicState (cbx, char_texture, canvas_color[3] * draw_opacity < 1.0f, Draw_GetTextFilter ());
-	vulkan_globals.vk_cmd_draw (cbx->cb, num_verts, 1, 0, 0);
+	Draw_String_Scaled (cbx, x, y, str, 1.0f);
 }
 
 /*
@@ -766,34 +744,34 @@ Draw_String_Scaled
 */
 void Draw_String_Scaled (cb_context_t *cbx, float x, float y, const char *str, float scale)
 {
-	int			num_verts = 0;
-	int			i;
-	const char *tmp;
 	const float size = CHARACTER_SIZE * scale;
 
 	if (cbx->current_canvas != CANVAS_MENU && y <= -size)
 		return;
 
-	for (tmp = str; *tmp != 0; ++tmp)
-		if (*tmp != 32)
-			num_verts += 6;
+	int num_verts = Draw_CountTextVertices (str, NULL);
+	if (!num_verts)
+		return;
 
 	VkBuffer		   buffer;
 	VkDeviceSize	   buffer_offset;
 	draw_pic_vertex_t *vertices = (draw_pic_vertex_t *)R_VertexAllocate (num_verts * sizeof (*vertices), &buffer, &buffer_offset);
 
-	for (i = 0; *str != 0; ++str)
+	uint32_t glyph, vertex = 0;
+	qboolean has_unicode = false;
+	while ((glyph = UTF8_ReadCodePoint (&str)))
 	{
-		if (*str != 32)
+		if (glyph != ' ')
 		{
-			Draw_FillCharacterQuadScaled (x, y, scale, *str, vertices + i * 6, 0);
-			i++;
+			Draw_FillCharacterQuad (x, y, size, glyph, vertices + vertex, 0);
+			vertex += 6;
+			has_unicode |= glyph >= 256;
 		}
 		x += size;
 	}
 
 	vulkan_globals.vk_cmd_bind_vertex_buffers (cbx->cb, 0, 1, &buffer, &buffer_offset);
-	Draw_BindPicState (cbx, char_texture, canvas_color[3] * draw_opacity < 1.0f, Draw_GetTextFilter ());
+	Draw_BindTextState (cbx, has_unicode);
 	vulkan_globals.vk_cmd_draw (cbx->cb, num_verts, 1, 0, 0);
 }
 
@@ -1321,40 +1299,32 @@ void GL_SetCanvas (cb_context_t *cbx, canvastype newcanvas)
 Draw_FillCharacterQuad_3D
 ================
 */
-static void Draw_FillCharacterQuad_3D (vec3_t coords, float xoff, float yoff, float size, char num, basicvertex_t *output)
+static void Draw_FillCharacterQuad_3D (vec3_t coords, float xoff, float yoff, float size, uint32_t glyph, basicvertex_t *output)
 {
-	int	  row, col;
-	float frow, fcol, tile_size;
-
+	float uv[4];
+	L10n_GetGlyph (glyph, uv);
 	xoff *= size;
 	yoff *= size;
-
-	row = num >> 4;
-	col = num & 15;
-
-	frow = row * 0.0625;
-	fcol = col * 0.0625;
-	tile_size = 0.0625;
 
 	basicvertex_t corner_verts[4];
 	memset (&corner_verts, 255, sizeof (corner_verts));
 
 	VectorMA (coords, size / 2 - yoff, vup, &corner_verts[0].position[0]);
 	VectorMA (&corner_verts[0].position[0], -size / 2 + xoff, vright, &corner_verts[0].position[0]);
-	corner_verts[0].texcoord[0] = fcol;
-	corner_verts[0].texcoord[1] = frow;
+	corner_verts[0].texcoord[0] = uv[0];
+	corner_verts[0].texcoord[1] = uv[1];
 
 	VectorMA (&corner_verts[0].position[0], size, vright, &corner_verts[1].position[0]);
-	corner_verts[1].texcoord[0] = fcol + tile_size;
-	corner_verts[1].texcoord[1] = frow;
+	corner_verts[1].texcoord[0] = uv[2];
+	corner_verts[1].texcoord[1] = uv[1];
 
 	VectorMA (&corner_verts[1].position[0], -size, vup, &corner_verts[2].position[0]);
-	corner_verts[2].texcoord[0] = fcol + tile_size;
-	corner_verts[2].texcoord[1] = frow + tile_size;
+	corner_verts[2].texcoord[0] = uv[2];
+	corner_verts[2].texcoord[1] = uv[3];
 
 	VectorMA (&corner_verts[2].position[0], -size, vright, &corner_verts[3].position[0]);
-	corner_verts[3].texcoord[0] = fcol;
-	corner_verts[3].texcoord[1] = frow + tile_size;
+	corner_verts[3].texcoord[0] = uv[0];
+	corner_verts[3].texcoord[1] = uv[3];
 
 	output[0] = corner_verts[0];
 	output[1] = corner_verts[1];
@@ -1371,27 +1341,23 @@ Draw_String_3D
 */
 void Draw_String_3D (cb_context_t *cbx, vec3_t coords, float size, const char *str)
 {
-	int			num_verts = 0;
-	int			i;
-	const char *tmp;
-	float		xoff;
-
-	for (tmp = str; *tmp != 0; ++tmp)
-		if (*tmp != 32)
-			num_verts += 6;
+	int length;
+	int num_verts = Draw_CountTextVertices (str, &length);
+	if (!num_verts)
+		return;
 
 	VkBuffer	   buffer;
 	VkDeviceSize   buffer_offset;
-	basicvertex_t *vertices = (basicvertex_t *)R_VertexAllocate (num_verts * sizeof (basicvertex_t), &buffer, &buffer_offset);
+	basicvertex_t *vertices = (basicvertex_t *)R_VertexAllocate (num_verts * sizeof (*vertices), &buffer, &buffer_offset);
 
-	xoff = -0.5f * strlen (str) + 0.5f;
-
-	for (i = 0; *str != 0; ++str)
+	float xoff = -0.5f * (float)length + 0.5f;
+	uint32_t glyph, vertex = 0;
+	while ((glyph = UTF8_ReadCodePoint (&str)))
 	{
-		if (*str != 32)
+		if (glyph != ' ')
 		{
-			Draw_FillCharacterQuad_3D (coords, xoff, 0, size, *str, vertices + i * 6);
-			i++;
+			Draw_FillCharacterQuad_3D (coords, xoff, 0, size, glyph, vertices + vertex);
+			vertex += 6;
 		}
 		xoff += 1.0f;
 	}
@@ -1399,6 +1365,6 @@ void Draw_String_3D (cb_context_t *cbx, vec3_t coords, float size, const char *s
 	R_BindGraphicsPipeline (cbx, PIPELINE_BASIC_ALPHATEST);
 	vulkan_globals.vk_cmd_bind_vertex_buffers (cbx->cb, 0, 1, &buffer, &buffer_offset);
 	vulkan_globals.vk_cmd_bind_descriptor_sets (
-		cbx->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vulkan_globals.basic_pipeline_layout.handle, 0, 1, &char_texture->descriptor_set, 0, NULL);
+		cbx->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vulkan_globals.basic_pipeline_layout.handle, 0, 1, &uchar_texture->descriptor_set, 0, NULL);
 	vulkan_globals.vk_cmd_draw (cbx->cb, num_verts, 1, 0, 0);
 }

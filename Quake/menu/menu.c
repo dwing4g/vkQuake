@@ -349,6 +349,22 @@ static void M_PrintHighlighted (cb_context_t *cbx, int cx, int cy, const char *s
 	}
 }
 
+static uint32_t M_ReadPrintGlyph (const char **text, qboolean color)
+{
+	const char *start = *text;
+	uint32_t glyph = UTF8_ReadGlyph (text);
+	// The upper half of conchars is the alternate color for single-byte glyphs.
+	return color && *text == start + 1 ? glyph ^ 0x80 : glyph;
+}
+
+static int M_TextColumns (const char *text)
+{
+	int cols = 0;
+	for (; *text; ++cols)
+		UTF8_ReadGlyph (&text);
+	return cols;
+}
+
 /*
 ================
 M_Print
@@ -356,12 +372,7 @@ M_Print
 */
 void M_Print (cb_context_t *cbx, int cx, int cy, const char *str)
 {
-	while (*str)
-	{
-		Draw_Character (cbx, cx, cy, (*str) + 128);
-		str++;
-		cx += CHARACTER_SIZE;
-	}
+	M_PrintSubstring (cbx, cx, cy, str, INT_MAX, true);
 }
 
 /*
@@ -371,14 +382,9 @@ M_PrintElided
 */
 void M_PrintElided (cb_context_t *cbx, int cx, int cy, const char *str, const int max_length)
 {
-	int i = 0;
-	while (str[i] && i < max_length)
-	{
-		Draw_Character (cbx, cx, cy, str[i] + 128);
-		++i;
-		cx += CHARACTER_SIZE;
-	}
-	if (str[i] != 0)
+	for (int i = 0; i < max_length && *str; ++i, cx += CHARACTER_SIZE)
+		Draw_Character (cbx, cx, cy, M_ReadPrintGlyph (&str, true));
+	if (*str)
 	{
 		for (int j = 0; j < 3; ++j)
 		{
@@ -395,41 +401,24 @@ M_PrintWhite
 */
 void M_PrintWhite (cb_context_t *cbx, int cx, int cy, const char *str)
 {
-	while (*str)
-	{
-		Draw_Character (cbx, cx, cy, *str);
-		str++;
-		cx += CHARACTER_SIZE;
-	}
+	M_PrintSubstring (cbx, cx, cy, str, INT_MAX, false);
 }
 
 // Text helpers from Ironwail's mod info dialog.
 void M_PrintSubstring (cb_context_t *cbx, int x, int y, const char *text, int numchars, qboolean color)
 {
-	char mask = color ? 0x80 : 0;
-	while (*text && numchars)
-	{
-		Draw_Character (cbx, x, y, *text++ ^ mask);
-		x += 8;
-		--numchars;
-	}
+	for (; numchars > 0 && *text; --numchars, x += CHARACTER_SIZE)
+		Draw_Character (cbx, x, y, M_ReadPrintGlyph (&text, color));
 }
 
 void M_PrintDotFill (cb_context_t *cbx, int x, int y, const char *text, int cols, qboolean color)
 {
-	char mask = color ? 0x80 : 0;
-	while (*text && cols >= 2)
-	{
-		Draw_Character (cbx, x, y, *text++ ^ mask);
-		x += 8;
-		--cols;
-	}
+	for (; *text && cols >= 2; --cols, x += CHARACTER_SIZE)
+		Draw_Character (cbx, x, y, M_ReadPrintGlyph (&text, color));
 	GL_SetCanvasColor (1.f, 1.f, 1.f, 0.375f);
-	while (cols-- > 0)
-	{
-		Draw_Character (cbx, x, y, '.' ^ mask);
-		x += 8;
-	}
+	const int dot = '.' ^ (color ? 0x80 : 0);
+	for (; cols > 0; --cols, x += CHARACTER_SIZE)
+		Draw_Character (cbx, x, y, dot);
 	GL_SetCanvasColor (1.f, 1.f, 1.f, 1.f);
 }
 
@@ -441,8 +430,8 @@ int M_PrintWordWrap (cb_context_t *cbx, int x, int y, const char *text, int widt
 	while (*text && numlines < maxlines)
 	{
 		const char *line = text;
-		int			len = COM_AdvanceLineWrapped (&text, maxcols);
-		M_PrintSubstring (cbx, x, y + numlines * 8, line, len, color);
+		int			chars = COM_AdvanceLineWrapped (&text, maxcols);
+		M_PrintSubstring (cbx, x, y + numlines * 8, line, chars, color);
 		numlines++;
 	}
 	return numlines;
@@ -619,11 +608,11 @@ void M_DrawScrollbar (cb_context_t *cbx, int x, int y, float value, float size)
 	scrollbar_y = y - 8;
 	scrollbar_size = (size + 2) * CHARACTER_SIZE;
 	value = CLAMP (0.0f, value, 1.0f);
-	Draw_Character (cbx, x, y - CHARACTER_SIZE, 128 + 256);
+	Draw_CharacterRotated (cbx, x, y - CHARACTER_SIZE, 128, 1);
 	for (int i = 0; i < size; i++)
-		Draw_Character (cbx, x, y + i * CHARACTER_SIZE, 129 + 256);
-	Draw_Character (cbx, x, y + size * CHARACTER_SIZE, 130 + 256);
-	Draw_Character (cbx, x, y + (size - 1) * CHARACTER_SIZE * value, 131 + 256);
+		Draw_CharacterRotated (cbx, x, y + i * CHARACTER_SIZE, 129, 1);
+	Draw_CharacterRotated (cbx, x, y + size * CHARACTER_SIZE, 130, 1);
+	Draw_CharacterRotated (cbx, x, y + (size - 1) * CHARACTER_SIZE * value, 131, 1);
 }
 
 void M_DrawProgressBar (cb_context_t *cbx, int x, int y, int cols, float value)
@@ -884,11 +873,16 @@ void M_Mouse_UpdateCursor (int *cursor, int left, int right, int top, int item_h
 	}
 }
 
-int M_ButtonWidth (const char *text)
+static int M_ButtonWidthForColumns (int textcols)
 {
 	// Text boxes use two-character tiles; include padding before rounding up.
-	int cols = ((int)strlen (text) + 3) & ~1;
+	int cols = (textcols + 3) & ~1;
 	return (cols + 2) * CHARACTER_SIZE;
+}
+
+int M_ButtonWidth (const char *text)
+{
+	return M_ButtonWidthForColumns (M_TextColumns (text));
 }
 
 qboolean M_Mouse_InButton (int x, int y, const char *text)
@@ -898,9 +892,10 @@ qboolean M_Mouse_InButton (int x, int y, const char *text)
 
 void M_DrawButton (cb_context_t *cbx, int x, int y, const char *text, int *cursor, int index)
 {
-	int width = M_ButtonWidth (text);
+	int textcols = M_TextColumns (text);
+	int width = M_ButtonWidthForColumns (textcols);
 	M_DrawTextBox (cbx, x, y - 8, width / CHARACTER_SIZE - 2, 1);
-	M_Print (cbx, x + (width - (int)strlen (text) * CHARACTER_SIZE) / 2, y, text);
+	M_Print (cbx, x + (width - textcols * CHARACTER_SIZE) / 2, y, text);
 	M_Mouse_UpdateCursor (cursor, x, x + width - 1, y - 8, 23, index);
 	if (*cursor == index)
 		Draw_Character (cbx, x - 8, y, 12 + ((int)(realtime * 4) & 1));
@@ -1056,32 +1051,38 @@ M_PrintScroll
 */
 void M_PrintScroll (cb_context_t *cbx, int x, int y, int maxwidth, const char *str, double time, qboolean color)
 {
-	int	 maxchars = maxwidth / CHARACTER_SIZE;
-	int	 len = strlen (str);
-	int	 i, ofs;
-	char mask = color ? 0x80 : 0;
+	const int maxchars = maxwidth / CHARACTER_SIZE;
+	if (maxchars <= 0)
+		return;
+
+	int len = M_TextColumns (str);
 
 	if (len <= maxchars)
 	{
-		if (color)
-			M_Print (cbx, x, y, str);
-		else
-			M_PrintWhite (cbx, x, y, str);
+		M_PrintSubstring (cbx, x, y, str, len, color);
 		return;
 	}
 
-	ofs = (int)floor (time * 4.0);
-	ofs %= len + 5;
+	static const char separator[] = " /// ";
+	const int cycle = len + (int)sizeof (separator) - 1;
+	int ofs = (int)floor (time * 4.0) % cycle;
 	if (ofs < 0)
-		ofs += len + 5;
+		ofs += cycle;
 
-	for (i = 0; i < maxchars; i++)
+	const char *text = str;
+	for (int i = 0; i < ofs && i < len; ++i)
+		UTF8_ReadGlyph (&text);
+
+	const int mask = color ? 0x80 : 0;
+	for (int i = 0; i < maxchars; ++i, x += CHARACTER_SIZE)
 	{
-		char c = (ofs < len) ? str[ofs] : " /// "[ofs - len];
-		Draw_Character (cbx, x, y, c ^ mask);
-		x += CHARACTER_SIZE;
-		if (++ofs >= len + 5)
+		uint32_t glyph = ofs < len ? M_ReadPrintGlyph (&text, color) : (separator[ofs - len] ^ mask);
+		Draw_Character (cbx, x, y, glyph);
+		if (++ofs == cycle)
+		{
 			ofs = 0;
+			text = str;
+		}
 	}
 }
 

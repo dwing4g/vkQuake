@@ -287,6 +287,7 @@ srcs = [
     'Quake/renderer/efrag.c',
     'Quake/renderer/fog.c',
     'Quake/renderer/heap.c',
+    'Quake/renderer/l10n.c',
     'Quake/renderer/light.c',
     'Quake/renderer/mesh.c',
     'Quake/renderer/misc.c',
@@ -503,10 +504,16 @@ incdirs = [
     'Quake/third_party/mimalloc',
 ]
 
+font_files = []
+foreach font : ['qconfont.kfont', 'qconfont.png']
+    font_files += import('fs').copyfile('Misc' / font)
+endforeach
+
 executable(
     'vkquake',
     [srcs, shaders_c],
     dependencies : deps,
+    link_depends : font_files,
     include_directories : incdirs,
     c_args : cflags,
     c_pch : 'Quake/pch.h',

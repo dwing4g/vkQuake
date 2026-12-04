@@ -167,10 +167,10 @@ void IN_SendKeyEvents (void)
 			// SDL uses the local keyboard layout and handles modifiers
 			// (shift for uppercase, etc.) for us.
 			{
-				unsigned char *ch;
-				for (ch = (unsigned char *)event.text.text; *ch; ch++)
-					if ((*ch & ~0x7F) == 0)
-						Char_Event (*ch);
+				const char *text = event.text.text;
+				uint32_t codepoint;
+				while ((codepoint = UTF8_ReadCodePoint (&text)))
+					Char_Event ((int)codepoint);
 			}
 			break;
 		case SDL_EVENT_KEY_DOWN:

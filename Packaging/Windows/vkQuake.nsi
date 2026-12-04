@@ -56,6 +56,8 @@ Section "Game" GAME
 	File "${SRCDIR}\vkQuake.pdb"
 	File "${SRCDIR}\*.dll"
 	File "${SRCDIR}\curl-LICENSE.txt"
+	File "${SRCDIR}\qconfont.kfont"
+	File "${SRCDIR}\qconfont.png"
 	File "..\..\LICENSE.txt"
 	
 	!insertmacro MUI_STARTMENU_WRITE_BEGIN Application

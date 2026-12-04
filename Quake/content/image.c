@@ -134,6 +134,20 @@ static int stbi_eof_cb (void *user)
 	return (int)Sys_feof (*file_handle);
 }
 
+static const stbi_io_callbacks stbi_file_callbacks = {.read = stbi_read_cb, .eof = stbi_eof_cb, .skip = stbi_skip_cb};
+
+byte *Image_LoadRGBAFile (const char *path, int *width, int *height)
+{
+	int file_handle;
+	Sys_FileOpenRead (path, &file_handle);
+	if (file_handle == -1)
+		return NULL;
+
+	byte *data = stbi_load_from_callbacks (&stbi_file_callbacks, &file_handle, width, height, NULL, 4);
+	Sys_FileClose (file_handle);
+	return data;
+}
+
 /*
 ============
 Image_LoadImage
@@ -211,10 +225,8 @@ byte *Image_LoadImage (const char *name, int *width, int *height, enum srcformat
 
 	if (supported_image_formats[best_image_kind_index].loader == STB_IMAGE_LOADER)
 	{
-		stbi_io_callbacks sys_file_cb = {.read = stbi_read_cb, .eof = stbi_eof_cb, .skip = stbi_skip_cb};
-
 		// data is managed by our Mem_Alloc routines, nothing more to do.
-		byte *data = stbi_load_from_callbacks (&sys_file_cb, (void *)&file_handle, width, height, NULL, 4);
+		byte *data = stbi_load_from_callbacks (&stbi_file_callbacks, &file_handle, width, height, NULL, 4);
 
 		if (data)
 		{

@@ -252,11 +252,12 @@ void M_Menu_Mods_f (void)
 #define MODINFO_INFOCOLS	   (modinfomenu.cols - 2 - MODINFO_HEADERCOLS)
 #define MODINFO_MAXAUTHORLINES 11
 #define MODINFO_BOXMARGIN	   1
+#define MODINFO_TITLE_CHARS    35
 
 static struct
 {
-	int			x, y, cols, lines, authorlines;
-	char		title[36], author[256];
+	int			x, y, cols, lines, authorlines, titlecols;
+	char		title[4 * MODINFO_TITLE_CHARS + 1], author[256];
 	const char *notice;
 	const char *version, *newversion;
 } modinfomenu;
@@ -270,7 +271,18 @@ static void M_Mods_InfoLayout (void)
 {
 	const moditem_t *item = &modsmenu.items[modsmenu.cursor];
 	const addon_t	*addon = item->addon;
-	COM_TintSubstring (item->name, item->name, modinfomenu.title, sizeof (modinfomenu.title));
+	const char *text = item->name;
+	char *title = modinfomenu.title;
+	for (modinfomenu.titlecols = 0; modinfomenu.titlecols < MODINFO_TITLE_CHARS && *text; ++modinfomenu.titlecols)
+	{
+		const char *start = text;
+		uint32_t glyph = UTF8_ReadGlyph (&text);
+		// Encode the original title tint as conchars indices in UTF-8.
+		if (text == start + 1 && glyph > ' ')
+			glyph |= 0x80;
+		title += UTF8_WriteCodePoint (title, 4, glyph);
+	}
+	*title = '\0';
 	q_strlcpy (modinfomenu.author, addon ? addon->author : "", sizeof (modinfomenu.author));
 	int j = 0;
 	for (int i = 0; modinfomenu.author[i]; i++)
@@ -297,7 +309,7 @@ static void M_Mods_InfoLayout (void)
 	float width = glwidth / scale, height = glheight / scale;
 	int	  menuheight = (int)(q_min (height, 280) + (height - q_min (height, 280)) * 0.5f) & ~7;
 	int	  menuwidth = (int)q_min (q_min (320 + q_max (0, width - 320) * 0.5f, menuheight * 2), 960) & ~15;
-	int	  titlewidth = (int)strlen (modinfomenu.title) * 12 + 16;
+	int	  titlewidth = modinfomenu.titlecols * 12 + 16;
 	modinfomenu.cols = CLAMP (320 - 32, titlewidth, menuwidth - 32) / 8;
 	modinfomenu.cols = (modinfomenu.cols + 1) & ~1;
 
@@ -347,7 +359,7 @@ static void M_Mods_InfoDraw (cb_context_t *cbx)
 	int x2 = x + MODINFO_HEADERCOLS * 8;
 	int y = modinfomenu.y;
 	M_DrawTextBox (cbx, x - 24, y - 12, modinfomenu.cols + 2, modinfomenu.lines - 4);
-	int len = (int)strlen (modinfomenu.title);
+	int len = modinfomenu.titlecols;
 	if (len * 10 + 16 > modinfomenu.cols * 8)
 		M_PrintSubstring (cbx, x, y + 2, modinfomenu.title, modinfomenu.cols - 2, false);
 	else

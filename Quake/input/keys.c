@@ -175,52 +175,49 @@ keyname_t keynames[] = {
 ==============================================================================
 */
 
+static int Key_PreviousChar (const char *text, int pos, int first)
+{
+	if (pos > first)
+	{
+		--pos;
+		while (pos > first && ((byte)text[pos] & 0xc0) == 0x80)
+			--pos;
+	}
+	return pos;
+}
+
+static int Key_NextChar (const char *text, int pos)
+{
+	const char *next = text + pos;
+	UTF8_ReadCodePoint (&next);
+	return (int)(next - text);
+}
+
+static void Key_InsertConsoleText (const char *text, size_t len, qboolean overwrite)
+{
+	const size_t room = MAXCMDLINE - 1 - key_linepos;
+	if (!len || len > room)
+		return;
+
+	char *cursor = key_lines[edit_line] + key_linepos;
+	const char *tail = cursor;
+	if (overwrite)
+		UTF8_ReadCodePoint (&tail);
+	const size_t keep = UTF8_PrefixBytes (tail, room - len);
+	memmove (cursor + len, tail, keep);
+	memcpy (cursor, text, len);
+	cursor[len + keep] = '\0';
+	key_linepos += (int)len;
+}
+
 static void PasteToConsole (void)
 {
-	char *cbd, *p, *workline;
-	int	  mvlen, inslen;
-
-	if (key_linepos == MAXCMDLINE - 1)
+	char *text = SDL_GetClipboardText ();
+	if (!text)
 		return;
-
-	if ((cbd = PL_GetClipboardData ()) == NULL)
-		return;
-
-	p = cbd;
-	while (*p)
-	{
-		if (*p == '\n' || *p == '\r' || *p == '\b')
-		{
-			*p = 0;
-			break;
-		}
-		p++;
-	}
-
-	inslen = (int)(p - cbd);
-	if (inslen + key_linepos > MAXCMDLINE - 1)
-		inslen = MAXCMDLINE - 1 - key_linepos;
-	if (inslen <= 0)
-		goto done;
-
-	workline = key_lines[edit_line];
-	workline += key_linepos;
-	mvlen = (int)strlen (workline);
-	if (mvlen + inslen + key_linepos > MAXCMDLINE - 1)
-	{
-		mvlen = MAXCMDLINE - 1 - key_linepos - inslen;
-		if (mvlen < 0)
-			mvlen = 0;
-	}
-
-	// insert the string
-	if (mvlen != 0)
-		memmove (workline + inslen, workline, mvlen);
-	memcpy (workline, cbd, inslen);
-	key_linepos += inslen;
-	workline[mvlen + inslen] = '\0';
-done:
-	Mem_Free (cbd);
+	size_t bytes = q_min (strcspn (text, "\n\r\b"), (size_t)(MAXCMDLINE - 1 - key_linepos));
+	Key_InsertConsoleText (text, UTF8_PrefixBytes (text, bytes), false);
+	SDL_free (text);
 }
 
 static qboolean Key_IsWordSeparator (char c)
@@ -268,8 +265,8 @@ Key_Console -- johnfitz -- heavy revision
 Interactive line editing and console scrollback
 ====================
 */
-extern char *con_text, key_tabpartial[MAXCMDLINE];
-extern int	 con_current, con_linewidth, con_vislines;
+extern char key_tabpartial[MAXCMDLINE];
+extern int con_vislines;
 
 static int GetHistoryPrevLine (int line)
 {
@@ -319,7 +316,8 @@ void Key_Console (int key)
 		key_tabpartial[0] = 0;
 		if (key_linepos > 1)
 		{
-			int numchars = keydown[K_CTRL] ? key_linepos - Key_FindWordBoundary (-1) : 1;
+			int start = keydown[K_CTRL] ? Key_FindWordBoundary (-1) : Key_PreviousChar (workline, key_linepos, 1);
+			int numchars = key_linepos - start;
 			workline += key_linepos - numchars;
 			len = strlen (workline);
 			memmove (workline, workline + numchars, len + 1 - numchars);
@@ -333,7 +331,7 @@ void Key_Console (int key)
 		workline += key_linepos;
 		if (*workline)
 		{
-			int numchars = keydown[K_CTRL] ? Key_FindWordBoundary (1) - key_linepos : 1;
+			int numchars = keydown[K_CTRL] ? Key_FindWordBoundary (1) - key_linepos : Key_NextChar (workline, 0);
 			len = strlen (workline);
 			memmove (workline, workline + numchars, len + 1 - numchars);
 			Con_TabComplete (TABCOMPLETE_AUTOHINT);
@@ -342,24 +340,7 @@ void Key_Console (int key)
 
 	case K_HOME:
 		if (keydown[K_CTRL])
-		{
-			// skip initial empty lines
-			int	  i, x;
-			char *line;
-
-			for (i = con_current - con_totallines + 1; i <= con_current; i++)
-			{
-				line = con_text + (i % con_totallines) * con_linewidth;
-				for (x = 0; x < con_linewidth; x++)
-				{
-					if (line[x] != ' ')
-						break;
-				}
-				if (x != con_linewidth)
-					break;
-			}
-			con_backscroll = CLAMP (0, con_current - i % con_totallines - 2, con_totallines - (glheight >> 3) - 1);
-		}
+			Con_ScrollToTop ();
 		else
 			key_linepos = 1;
 		Con_TabComplete (TABCOMPLETE_AUTOHINT);
@@ -391,7 +372,7 @@ void Key_Console (int key)
 			if (keydown[K_CTRL])
 				key_linepos = Key_FindWordBoundary (-1);
 			else
-				key_linepos--;
+				key_linepos = Key_PreviousChar (workline, key_linepos, 1);
 			key_blinktime = realtime;
 			Con_TabComplete (TABCOMPLETE_AUTOHINT);
 		}
@@ -401,20 +382,20 @@ void Key_Console (int key)
 		len = strlen (workline);
 		if ((int)len == key_linepos)
 		{
-			len = strlen (key_lines[GetHistoryPrevLine (edit_line)]);
-			if ((int)len <= key_linepos)
+			const char *previous = key_lines[GetHistoryPrevLine (edit_line)];
+			const char *current_text = workline;
+			while (*previous && UTF8_ReadCodePoint (&current_text))
+				UTF8_ReadCodePoint (&previous);
+			if (!*previous)
 				return; // no character to get
-			workline += key_linepos;
-			*workline = key_lines[GetHistoryPrevLine (edit_line)][key_linepos];
-			workline[1] = 0;
-			key_linepos++;
+			Key_InsertConsoleText (previous, Key_NextChar (previous, 0), false);
 		}
 		else
 		{
 			if (keydown[K_CTRL])
 				key_linepos = Key_FindWordBoundary (1);
 			else
-				key_linepos++;
+				key_linepos = Key_NextChar (workline, key_linepos);
 			key_blinktime = realtime;
 		}
 		Con_TabComplete (TABCOMPLETE_AUTOHINT);
@@ -522,37 +503,12 @@ void Key_Console (int key)
 	}
 }
 
-void Char_Console (int key)
+static void Char_Console (int key)
 {
-	size_t len;
-	char  *workline = key_lines[CLAMP (0, edit_line, CMDLINES - 1)];
-
-	if (key_linepos < MAXCMDLINE - 1)
-	{
-		qboolean endpos = !workline[key_linepos];
-
-		key_tabpartial[0] = 0; // johnfitz
-		// if inserting, move the text to the right
-		if (key_insert && !endpos)
-		{
-			workline[MAXCMDLINE - 2] = 0;
-			workline += key_linepos;
-			len = strlen (workline) + 1;
-			memmove (workline + 1, workline, len);
-			*workline = key;
-		}
-		else
-		{
-			workline += key_linepos;
-			*workline = key;
-			// null terminate if at the end
-			if (endpos)
-				workline[1] = 0;
-		}
-		key_linepos++;
-
-		Con_TabComplete (TABCOMPLETE_AUTOHINT);
-	}
+	char encoded[4];
+	size_t len = UTF8_WriteCodePoint (encoded, sizeof (encoded), key);
+	Key_InsertConsoleText (encoded, len, !key_insert);
+	Con_TabComplete (TABCOMPLETE_AUTOHINT);
 }
 
 //============================================================================
@@ -564,11 +520,6 @@ static int	chat_bufferlen = 0;
 const char *Key_GetChatBuffer (void)
 {
 	return chat_buffer;
-}
-
-int Key_GetChatMsgLen (void)
-{
-	return chat_bufferlen;
 }
 
 void Key_EndChat (void)
@@ -599,18 +550,15 @@ void Key_Message (int key)
 		return;
 
 	case K_BACKSPACE:
-		if (chat_bufferlen)
-			chat_buffer[--chat_bufferlen] = 0;
+		chat_bufferlen = Key_PreviousChar (chat_buffer, chat_bufferlen, 0);
+		chat_buffer[chat_bufferlen] = 0;
 		return;
 	}
 }
 
 void Char_Message (int key)
 {
-	if (chat_bufferlen == sizeof (chat_buffer) - 1)
-		return; // all full
-
-	chat_buffer[chat_bufferlen++] = key;
+	chat_bufferlen += (int)UTF8_WriteCodePoint (chat_buffer + chat_bufferlen, sizeof (chat_buffer) - 1 - chat_bufferlen, key);
 	chat_buffer[chat_bufferlen] = 0;
 }
 
@@ -1237,7 +1185,7 @@ Called by the backend when the user has input a character.
 */
 void Char_Event (int key)
 {
-	if (key < 32 || key > 126)
+	if (key < 32 || key == 127)
 		return;
 
 #if defined(PLATFORM_OSX) || defined(PLATFORM_MAC)
@@ -1249,7 +1197,8 @@ void Char_Event (int key)
 
 	if (key_inputgrab.active)
 	{
-		key_inputgrab.lastchar = key;
+		if (key < 127)
+			key_inputgrab.lastchar = key;
 		return;
 	}
 
@@ -1259,7 +1208,8 @@ void Char_Event (int key)
 		Char_Message (key);
 		break;
 	case key_menu:
-		M_Charinput (key);
+		if (key < 127)
+			M_Charinput (key);
 		break;
 	case key_game:
 		if (!con_forcedup)

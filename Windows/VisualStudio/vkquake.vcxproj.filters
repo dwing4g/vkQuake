@@ -361,7 +361,7 @@
     <ClCompile Include="..\..\Quake\platform\sys_sdl_unix.c">
       <Filter>Platform</Filter>
     </ClCompile>
-   <ClCompile Include="..\..\Quake\platform\linux.c">
+    <ClCompile Include="..\..\Quake\platform\linux.c">
       <Filter>Main</Filter>
     </ClCompile>
     <ClCompile Include="..\..\Quake\client\view.c">
@@ -916,6 +916,9 @@
     <ClCompile Include="..\..\Shaders\Compiled\Release\mboit_resolve_msaa.frag.c">
       <Filter>Shaders\Release</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\Quake\renderer\l10n.c">
+      <Filter>Renderer</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\Quake\sound\codec.h">
@@ -1047,7 +1050,7 @@
     <ClInclude Include="..\..\Quake\net\msg.h">
       <Filter>Network</Filter>
     </ClInclude>
-	<ClInclude Include="..\..\Quake\core\filenames.h">
+    <ClInclude Include="..\..\Quake\core\filenames.h">
       <Filter>Main</Filter>
     </ClInclude>
     <ClInclude Include="..\..\Quake\core\console.h">
@@ -1190,6 +1193,9 @@
     </ClInclude>
     <ClInclude Include="..\..\Quake\platform\steam.h">
       <Filter>Platform</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\Quake\renderer\l10n.h">
+      <Filter>Renderer</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>

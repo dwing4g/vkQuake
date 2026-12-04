@@ -968,10 +968,16 @@ static void TexMgr_AlphaEdgeFix (byte *data, int width, int height)
 TexMgr_8to32
 ================
 */
-static void TexMgr_8to32 (byte *in, unsigned *out, int pixels, unsigned int *usepal)
+static void TexMgr_8to32 (const byte *in, unsigned *out, int pixels, const unsigned int *usepal)
 {
 	for (int i = 0; i < pixels; i++)
 		*out++ = usepal[*in++];
+}
+
+void TexMgr_ConvertConchars (const byte *in, unsigned int *out, int width, int height)
+{
+	TexMgr_8to32 (in, out, width * height, d_8to24table_conchars);
+	TexMgr_AlphaEdgeFix ((byte *)out, width, height);
 }
 
 /*

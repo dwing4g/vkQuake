@@ -52,13 +52,16 @@ jobs:
             Windows\VisualStudio\Build-vkQuake\**\*.dll
             Windows\VisualStudio\Build-vkQuake\**\curl-LICENSE.txt
             Windows\VisualStudio\Build-vkQuake\**\vkQuake.pdb
+            Windows\VisualStudio\Build-vkQuake\**\qconfont.kfont
+            Windows\VisualStudio\Build-vkQuake\**\qconfont.png
     - name: Package
       if: matrix.configuration == 'Release'
       run: |
         $version = '${{ steps.version.outputs.version }}'
         $srcdir = 'Windows\VisualStudio\Build-vkQuake\${{ matrix.platform }}\Release'
         $compress = @{
-          Path = "$srcdir\*.exe", "$srcdir\vkQuake.pdb", "$srcdir\*.dll", "$srcdir\curl-LICENSE.txt", 'LICENSE.txt'
+          Path = "$srcdir\*.exe", "$srcdir\vkQuake.pdb", "$srcdir\*.dll", "$srcdir\curl-LICENSE.txt",
+                 "$srcdir\qconfont.kfont", "$srcdir\qconfont.png", 'LICENSE.txt'
           CompressionLevel = 'Optimal'
           DestinationPath = "Packaging\Windows\vkQuake-${version}_windows_${{ matrix.platform }}.zip"
         }

@@ -107,7 +107,7 @@ debug:
 
 clean:
 	make -C ../Misc/vq_pak clean
-	$(RM) $(OBJS) $(OBJS:.o=.d) *.o *.d *.res *.dll curl-LICENSE.txt $(DEFAULT_TARGET) \
+	$(RM) $(OBJS) $(OBJS:.o=.d) *.o *.d *.res *.dll curl-LICENSE.txt $(DEFAULT_TARGET) $(FONT_FILES) \
 	../Shaders/Compiled/$(GLSLANG_OUT_FOLDER)/*.c \
 	../Shaders/Compiled/$(GLSLANG_OUT_FOLDER)/*.spv \
 	../Shaders/Compiled/$(GLSLANG_OUT_FOLDER)/*.d

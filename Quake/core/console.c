@@ -42,15 +42,18 @@ float con_cursorspeed = 4;
 #define CON_TEXTSIZE (1024 * 1024) // ericw -- was 65536. johnfitz -- new default size
 #define CON_MINSIZE	 16384		   // johnfitz -- old default, now the minimum size
 
-int con_buffersize; // johnfitz -- user can now override default
+static int con_buffersize; // scrollback capacity in character cells
 
 qboolean con_forcedup; // because no entities to refresh
 
 int	  con_totallines; // total lines in console scrollback
 int	  con_backscroll; // lines up from bottom to display
-int	  con_current;	  // where next message will be printed
-int	  con_x;		  // offset in current line for next print
-char *con_text = NULL;
+static int con_current; // where next message will be printed
+static int con_x;       // offset in current line for next print
+static uint32_t *con_text;
+
+// Distinguish decoded Unicode from legacy Quake glyph indices for color and export.
+#define CON_UNICODE 0x200000u
 
 cvar_t con_notifytime = {"con_notifytime", "3", CVAR_NONE};			// seconds
 cvar_t con_logcenterprint = {"con_logcenterprint", "1", CVAR_NONE}; // johnfitz
@@ -139,9 +142,35 @@ static int			  con_clicky;
 Con_GetLine
 ================
 */
-static const char *Con_GetLine (int line)
+static uint32_t *Con_GetLine (int line)
 {
 	return con_text + (line % con_totallines) * con_linewidth;
+}
+
+static void Con_FillSpaces (uint32_t *text, int count)
+{
+	for (int i = 0; i < count; ++i)
+		text[i] = ' ';
+}
+
+static uint32_t Con_Uncolored (uint32_t glyph)
+{
+	return glyph & CON_UNICODE ? glyph & ~CON_UNICODE : glyph & 0x7f;
+}
+
+static uint32_t Con_ReadGlyph (const char **text)
+{
+	const char *start = *text;
+	uint32_t glyph = UTF8_ReadGlyph (text);
+	return *text - start <= 1 ? glyph : glyph | CON_UNICODE;
+}
+
+static int Con_TextColumns (const char *text, const char *end)
+{
+	int columns = 0;
+	while ((!end || text < end) && Con_ReadGlyph (&text))
+		++columns;
+	return columns;
 }
 
 /*
@@ -151,15 +180,23 @@ Con_StrLen
 */
 static size_t Con_StrLen (int line)
 {
-	const char *text;
+	const uint32_t *text;
 	size_t		len;
 	if (line > con_current)
 		return 0;
 	text = Con_GetLine (line);
 	len = con_linewidth;
-	while (len > 0 && (char)(text[len - 1] & 0x7f) == ' ')
+	while (len > 0 && Con_Uncolored (text[len - 1]) == ' ')
 		len--;
 	return len;
+}
+
+static int Con_FirstNonemptyLine (void)
+{
+	int line = con_current - con_totallines + 1;
+	while (line <= con_current && !Con_StrLen (line))
+		++line;
+	return line;
 }
 
 /*
@@ -441,13 +478,13 @@ Returns:
 	 > 0 if on a word boundary and non-whitespace characters are to the right
 ================
 */
-static int Con_TestWordBoundary (int pos, const char *text, int len)
+static int Con_TestWordBoundary (int pos, const uint32_t *text, int len)
 {
 	if (pos <= 0)
 		return 1;
 	if (pos >= len)
 		return -1;
-	return q_isspace (text[pos - 1] & 0x7f) - q_isspace (text[pos] & 0x7f);
+	return q_isspace (Con_Uncolored (text[pos - 1])) - q_isspace (Con_Uncolored (text[pos]));
 }
 
 static int IntSign (int i)
@@ -466,7 +503,7 @@ Con_ApplyMouseSelection
 */
 static void Con_ApplyMouseSelection (void)
 {
-	const char *line;
+	const uint32_t *line;
 	int			len;
 
 	con_selection = con_mouseselection;
@@ -782,7 +819,7 @@ static void Con_Clear_f (void)
 	size_t i;
 
 	if (con_text)
-		memset (con_text, ' ', con_buffersize); // johnfitz -- con_buffersize replaces CON_TEXTSIZE
+		Con_FillSpaces (con_text, con_buffersize);
 	con_backscroll = 0;							// johnfitz -- if console is empty, being scrolled up is confusing
 
 	Con_SetHotLink (NULL);
@@ -800,9 +837,7 @@ qboolean Con_CopySelectionToClipboard (void)
 {
 	conofs_t selbegin, selend;
 	conofs_t cursor, eol;
-	char	*qtext = NULL;
 	char	*utf8 = NULL;
-	size_t	 maxsize;
 
 	S_LocalSound ("misc/menu2.wav");
 
@@ -813,28 +848,32 @@ qboolean Con_CopySelectionToClipboard (void)
 	// Iterate through all lines in the selection
 	for (cursor = selbegin; Con_OfsCompare (&cursor, &selend) <= 0; cursor.line++, cursor.col = 0)
 	{
-		const char *text = Con_GetLine (cursor.line);
+		const uint32_t *text = Con_GetLine (cursor.line);
 		eol.line = cursor.line;
 		eol.col = (int)Con_StrLen (cursor.line);
 		if (cursor.line == selend.line)
 			eol.col = q_min (eol.col, selend.col);
-		Vec_Append ((void **)&qtext, 1, text + cursor.col, eol.col - cursor.col);
+		for (int col = cursor.col; col < eol.col; ++col)
+		{
+			char encoded[5];
+			uint32_t glyph = text[col];
+			size_t len;
+			if (glyph & CON_UNICODE)
+				len = UTF8_WriteCodePoint (encoded, sizeof (encoded), glyph & ~CON_UNICODE);
+			else
+				len = UTF8_FromQuake (encoded, sizeof (encoded), (char[2]){(char)glyph, 0}) - 1;
+			Vec_Append ((void **)&utf8, 1, encoded, len);
+		}
 		if (eol.line != selend.line)
-			VEC_PUSH (qtext, '\n');
+			VEC_PUSH (utf8, '\n');
 	}
-	VEC_PUSH (qtext, '\0');
-
-	// Convert to UTF-8
-	maxsize = UTF8_FromQuake (NULL, 0, qtext);
-	utf8 = (char *)Mem_Alloc (maxsize);
-	UTF8_FromQuake (utf8, maxsize, qtext);
+	VEC_PUSH (utf8, '\0');
 
 	// Copy the UTF-8 text to clipboard
 	SDL_SetClipboardText (utf8);
 
 	// Clean up temporary buffers
-	Mem_Free (utf8);
-	VEC_FREE (qtext);
+	VEC_FREE (utf8);
 
 	Con_ClearSelection ();
 
@@ -848,10 +887,7 @@ Con_Dump_f -- johnfitz -- adapted from quake2 source
 */
 static void Con_Dump_f (void)
 {
-	int			l, x;
-	const char *line;
 	FILE	   *f;
-	char		buffer[1024];
 	char		relname[MAX_OSPATH];
 	char		name[MAX_OSPATH];
 
@@ -865,34 +901,22 @@ static void Con_Dump_f (void)
 		return;
 	}
 
-	// skip initial empty lines
-	for (l = con_current - con_totallines + 1; l <= con_current; l++)
+	for (int l = Con_FirstNonemptyLine (); l <= con_current; ++l)
 	{
-		line = con_text + (l % con_totallines) * con_linewidth;
-		for (x = 0; x < con_linewidth; x++)
-			if (line[x] != ' ')
-				break;
-		if (x != con_linewidth)
-			break;
-	}
-
-	// write the remaining lines
-	buffer[con_linewidth] = 0;
-	for (; l <= con_current; l++)
-	{
-		line = con_text + (l % con_totallines) * con_linewidth;
-		strncpy (buffer, line, con_linewidth);
-		for (x = con_linewidth - 1; x >= 0; x--)
+		const uint32_t *line = Con_GetLine (l);
+		size_t len = Con_StrLen (l);
+		for (size_t x = 0; x < len; ++x)
 		{
-			if (buffer[x] == ' ')
-				buffer[x] = 0;
+			if (line[x] & CON_UNICODE)
+			{
+				char encoded[4];
+				size_t bytes = UTF8_WriteCodePoint (encoded, sizeof (encoded), line[x] & ~CON_UNICODE);
+				fwrite (encoded, 1, bytes, f);
+			}
 			else
-				break;
+				fputc (line[x] & 0x7f, f);
 		}
-		for (x = 0; buffer[x]; x++)
-			buffer[x] &= 0x7f;
-
-		fprintf (f, "%s\n", buffer);
+		fputc ('\n', f);
 	}
 
 	fclose (f);
@@ -960,8 +984,8 @@ If the line width has changed, reformat the buffer.
 */
 void Con_CheckResize (void)
 {
-	int	  i, j, width, oldwidth, oldtotallines, numlines, numchars;
-	char *tbuf; // johnfitz -- tbuf no longer a static array
+	int i, width, oldwidth, oldtotallines, numlines, numchars;
+	uint32_t *tbuf;
 
 	width = (vid.conwidth >> 3) - 2; // johnfitz -- use vid.conwidth instead of vid.width
 
@@ -984,17 +1008,13 @@ void Con_CheckResize (void)
 	if (con_linewidth < numchars)
 		numchars = con_linewidth;
 
-	tbuf = (char *)Mem_Alloc (con_buffersize); // johnfitz
-
-	memcpy (tbuf, con_text, con_buffersize); // johnfitz -- con_buffersize replaces CON_TEXTSIZE
-	memset (con_text, ' ', con_buffersize);	 // johnfitz -- con_buffersize replaces CON_TEXTSIZE
+	tbuf = con_text;
+	con_text = Mem_Alloc (con_buffersize * sizeof (*con_text));
+	Con_FillSpaces (con_text, con_buffersize);
 
 	for (i = 0; i < numlines; i++)
 	{
-		for (j = 0; j < numchars; j++)
-		{
-			con_text[(con_totallines - 1 - i) * con_linewidth + j] = tbuf[((con_current - i + oldtotallines) % oldtotallines) * oldwidth + j];
-		}
+		memcpy (Con_GetLine (con_totallines - 1 - i), tbuf + ((con_current - i + oldtotallines) % oldtotallines) * oldwidth, numchars * sizeof (*tbuf));
 	}
 
 	Mem_Free (tbuf);
@@ -1010,6 +1030,8 @@ void Con_CheckResize (void)
 
 	con_backscroll = 0;
 	con_current = con_totallines - 1;
+	if (con_x >= con_linewidth)
+		con_x = 0;
 
 	SDL_UnlockMutex (con_mutex);
 }
@@ -1040,6 +1062,12 @@ void Con_Scroll (int lines)
 	Con_ForceMouseMove ();
 }
 
+void Con_ScrollToTop (void)
+{
+	int first = Con_FirstNonemptyLine ();
+	con_backscroll = CLAMP (0, con_current - first - 2, con_totallines - (glheight >> 3) - 1);
+}
+
 /*
 ================
 Con_Init
@@ -1059,8 +1087,8 @@ void Con_Init (void)
 		con_buffersize = CON_TEXTSIZE;
 	// johnfitz
 
-	con_text = (char *)Mem_Alloc (con_buffersize); // johnfitz -- con_buffersize replaces CON_TEXTSIZE
-	memset (con_text, ' ', con_buffersize);		   // johnfitz -- con_buffersize replaces CON_TEXTSIZE
+	con_text = Mem_Alloc (con_buffersize * sizeof (*con_text));
+	Con_FillSpaces (con_text, con_buffersize);
 	con_linewidth = -1;
 
 	// johnfitz -- no need to run Con_CheckResize here
@@ -1103,7 +1131,7 @@ static void Con_Linefeed (void)
 
 	con_x = 0;
 	con_current++;
-	memset (&con_text[(con_current % con_totallines) * con_linewidth], ' ', con_linewidth);
+	Con_FillSpaces (Con_GetLine (con_current), con_linewidth);
 }
 
 /*
@@ -1117,8 +1145,7 @@ If no console is visible, the notify window will pop up.
 */
 static void Con_Print (const char *txt)
 {
-	int		   y;
-	int		   c, l;
+	uint32_t c;
 	static int cr;
 	int		   mask;
 	qboolean   boundary, skipnotify;
@@ -1149,7 +1176,7 @@ static void Con_Print (const char *txt)
 		txt += 12;
 	}
 
-	while ((c = *txt))
+	while ((c = Con_ReadGlyph (&txt)))
 	{
 		if (c <= ' ')
 		{
@@ -1158,9 +1185,10 @@ static void Con_Print (const char *txt)
 		else if (boundary)
 		{
 			// count word length
-			for (l = 0; l < con_linewidth; l++)
-				if (txt[l] <= ' ')
-					break;
+			const char *word = txt;
+			int l = 1;
+			while (l < con_linewidth && Con_ReadGlyph (&word) > ' ')
+				++l;
 
 			// word wrap
 			if (l != con_linewidth && (con_x + l > con_linewidth))
@@ -1168,8 +1196,6 @@ static void Con_Print (const char *txt)
 
 			boundary = false;
 		}
-
-		txt++;
 
 		if (cr)
 		{
@@ -1197,8 +1223,7 @@ static void Con_Print (const char *txt)
 			break;
 
 		default: // display character and advance
-			y = con_current % con_totallines;
-			con_text[y * con_linewidth + con_x] = c | mask;
+			Con_GetLine (con_current)[con_x] = (c & CON_UNICODE) ? c : c | mask;
 			con_x++;
 			if (con_x >= con_linewidth)
 				con_x = 0;
@@ -1395,7 +1420,6 @@ void Con_LinkPrintf (const char *addr, const char *fmt, ...)
 	size_t	   len;
 	va_list	   argptr;
 	char	   msg[MAXPRINTMSG];
-	char	  *text;
 
 	len = strlen (addr);
 	link = (conlink_t *)Mem_Alloc (sizeof (conlink_t) + len + 1);
@@ -1419,12 +1443,10 @@ void Con_LinkPrintf (const char *addr, const char *fmt, ...)
 	VEC_PUSH (con_links, link);
 
 	// Because of wrapping our text might actually start on the next line, so we skip leading spaces
-	text = con_text + (link->begin.line % con_totallines) * con_linewidth + link->begin.col;
 	while (Con_OfsCompare (&link->begin, &link->end) < 0)
 	{
-		if ((*text & 0x7f) != ' ')
+		if (Con_Uncolored (Con_GetLine (link->begin.line)[link->begin.col]) != ' ')
 			break;
-		text++;
 		if (++link->begin.col == con_linewidth)
 		{
 			link->begin.col = 0;
@@ -1471,9 +1493,8 @@ void Con_CenterPrintf (int linewidth, const char *fmt, ...)
 	va_list argptr;
 	char	msg[MAXPRINTMSG];  // the original message
 	char	line[MAXPRINTMSG]; // one line from the message
-	char	spaces[21];		   // buffer for spaces
 	char   *src, *dst;
-	int		len, s;
+	int		len;
 
 	va_start (argptr, fmt);
 	q_vsnprintf (msg, sizeof (msg), fmt, argptr);
@@ -1489,14 +1510,9 @@ void Con_CenterPrintf (int linewidth, const char *fmt, ...)
 		if (*src == '\n')
 			src++;
 
-		len = strlen (line);
+		len = Con_TextColumns (line, NULL);
 		if (len < linewidth)
-		{
-			s = (linewidth - len) / 2;
-			memset (spaces, ' ', s);
-			spaces[s] = 0;
-			Con_Printf ("%s%s\n", spaces, line);
-		}
+			Con_Printf ("%*s%s\n", (linewidth - len) / 2, "", line);
 		else
 			Con_Printf ("%s\n", line);
 	}
@@ -1620,7 +1636,9 @@ void Con_AddToTabList (const char *name, const char *partial, const char *type)
 
 	if (!*bash_partial && bash_singlematch)
 	{
-		q_strlcpy (bash_partial, name, sizeof (bash_partial));
+		size_t bytes = UTF8_PrefixBytes (name, sizeof (bash_partial) - 1);
+		memcpy (bash_partial, name, bytes);
+		bash_partial[bytes] = '\0';
 	}
 	else
 	{
@@ -1637,6 +1655,7 @@ void Con_AddToTabList (const char *name, const char *partial, const char *type)
 				i_bash++;
 				i_name++;
 			}
+			i_bash = i_bash2 + UTF8_PrefixBytes (i_bash2, i_bash - i_bash2);
 			*i_bash = 0;
 			// find max common between bash_partial and name (left side)
 			while (i_bash2 != bash_partial && i_name2 != name && q_toupper (i_bash2[-1]) == q_toupper (i_name2[-1]))
@@ -1644,6 +1663,8 @@ void Con_AddToTabList (const char *name, const char *partial, const char *type)
 				i_bash2--;
 				i_name2--;
 			}
+			while (((byte)*i_bash2 & 0xc0) == 0x80)
+				++i_bash2;
 			if (i_bash2 != bash_partial)
 				memmove (bash_partial, i_bash2, strlen (i_bash2) + 1);
 		}
@@ -1948,7 +1969,7 @@ static void Con_PrintTabList (void)
 	do
 	{
 		Con_FormatTabMatch (t, buf, sizeof (buf));
-		total = (int)strlen (buf);
+		total = Con_TextColumns (buf, NULL);
 		maxlen = q_max (maxlen, total);
 		t = t->next;
 		++matches;
@@ -1979,7 +2000,7 @@ static void Con_PrintTabList (void)
 			Con_SafePrintf ("   %s\n", buf);
 		}
 		else
-			Con_SafePrintf ("   %*s", -(maxlen - 3), buf);
+			Con_SafePrintf ("   %s%*s", buf, maxlen - 3 - Con_TextColumns (buf, NULL), "");
 		if (t->type && t->type[0] == '#' && !t->type[1])
 			total += t->count;
 		t = t->next;
@@ -2080,20 +2101,25 @@ void Con_TabComplete (tabcomplete_t mode)
 		size_t len = strlen (partial);
 		match = q_strcasestr (match, partial);
 		if (match && match[len])
-			q_strlcpy (key_tabhint, match + len, sizeof (key_tabhint));
+		{
+			size_t bytes = UTF8_PrefixBytes (match + len, sizeof (key_tabhint) - 1);
+			memcpy (key_tabhint, match + len, bytes);
+			key_tabhint[bytes] = '\0';
+		}
 		Con_ClearTabList ();
 		key_tabpartial[0] = '\0';
 		return;
 	}
 
 	// insert new match into edit line
-	q_strlcpy (partial, match, MAXCMDLINE);								 // first copy match string
-	q_strlcat (partial, key_lines[edit_line] + key_linepos, MAXCMDLINE); // then add chars after cursor
-	*c = '\0';															 // now copy all of this into edit line
-	q_strlcat (key_lines[edit_line], partial, MAXCMDLINE);
-	key_linepos = c - key_lines[edit_line] + strlen (match); // set new cursor position
-	if (key_linepos >= MAXCMDLINE)
-		key_linepos = MAXCMDLINE - 1;
+	const char *tail = key_lines[edit_line] + key_linepos;
+	const size_t room = MAXCMDLINE - 1 - (c - key_lines[edit_line]);
+	const size_t match_bytes = UTF8_PrefixBytes (match, room);
+	const size_t tail_bytes = UTF8_PrefixBytes (tail, room - match_bytes);
+	memmove (c + match_bytes, tail, tail_bytes);
+	memcpy (c, match, match_bytes);
+	c[match_bytes + tail_bytes] = '\0';
+	key_linepos = (int)(c - key_lines[edit_line] + match_bytes);
 
 	match = NULL;
 	Con_ClearTabList ();
@@ -2154,7 +2180,6 @@ Draws the last few lines of output transparently over the game top
 void Con_DrawNotify (cb_context_t *cbx)
 {
 	int			i, x, v;
-	const char *text;
 	float		alpha;
 
 	GL_SetCanvas (cbx, CANVAS_CONSOLE); // johnfitz
@@ -2167,20 +2192,18 @@ void Con_DrawNotify (cb_context_t *cbx)
 		alpha = Con_NotifyAlpha (con_times[i % NUM_CON_TIMES]);
 		if (alpha <= 0.f)
 			continue;
-		text = con_text + (i % con_totallines) * con_linewidth;
+		const uint32_t *text = Con_GetLine (i);
 
 		GL_SetCanvasColor (1.f, 1.f, 1.f, alpha);
 		if (con_notifycenter.value)
 		{
-			int len = con_linewidth;
-			while (len > 0 && text[len - 1] == ' ')
-				--len;
+			int len = (int)Con_StrLen (i);
 			for (x = 0; x < len; x++)
-				Draw_Character (cbx, (con_linewidth - len) * 4 + (x + 1) * 8, v, text[x]);
+				Draw_Character (cbx, (con_linewidth - len) * 4 + (x + 1) * 8, v, text[x] & ~CON_UNICODE);
 		}
 		else
 			for (x = 0; x < con_linewidth; x++)
-				Draw_Character (cbx, (x + 1) << 3, v, text[x]);
+				Draw_Character (cbx, (x + 1) << 3, v, text[x] & ~CON_UNICODE);
 		GL_SetCanvasColor (1.f, 1.f, 1.f, 1.f);
 
 		v += 8;
@@ -2199,17 +2222,13 @@ void Con_DrawNotify (cb_context_t *cbx)
 			x = 6;
 		}
 
-		text = Key_GetChatBuffer ();
-		i = Key_GetChatMsgLen ();
-		if (i > con_linewidth - x - 1)
-			text += i - con_linewidth + x + 1;
-
-		while (*text)
-		{
-			Draw_Character (cbx, x << 3, v, *text);
-			x++;
-			text++;
-		}
+		const char *text = Key_GetChatBuffer ();
+		int skip = Con_TextColumns (text, NULL) - q_max (0, con_linewidth - x - 1);
+		while (skip-- > 0)
+			Con_ReadGlyph (&text);
+		uint32_t glyph;
+		while ((glyph = Con_ReadGlyph (&text)))
+			Draw_Character (cbx, x++ << 3, v, glyph & ~CON_UNICODE);
 
 		Draw_Character (cbx, x << 3, v, 10 + ((int)(realtime * con_cursorspeed) & 1));
 		v += 8;
@@ -2228,36 +2247,37 @@ extern qpic_t *pic_ovr, *pic_ins; // johnfitz -- new cursor handling
 void Con_DrawInput (cb_context_t *cbx)
 {
 	const char *workline = key_lines[edit_line];
-	int			i, ofs, len;
 
 	if (key_dest != key_console && !con_forcedup)
 		return; // don't draw anything
 
-	// prestep if horizontally scrolling
-	if (key_linepos >= con_linewidth)
-		ofs = 1 + key_linepos - con_linewidth;
-	else
-		ofs = 0;
-
-	len = strlen (workline);
+	// The editor stores a byte offset. Screen columns count decoded characters.
+	const int cursor = Con_TextColumns (workline, workline + key_linepos);
+	const int ofs = q_max (0, cursor + 1 - con_linewidth);
+	const char *text = workline;
+	for (int i = 0; i < ofs; ++i)
+		Con_ReadGlyph (&text);
 
 	// draw input string
-	for (i = 0; i + ofs < len && i < con_linewidth; i++)
-		Draw_Character (cbx, (i + 1) << 3, vid.conheight - 16, workline[i + ofs]);
+	uint32_t glyph;
+	int i;
+	for (i = 0; i < con_linewidth && (glyph = Con_ReadGlyph (&text)); ++i)
+		Draw_Character (cbx, (i + 1) << 3, vid.conheight - 16, glyph & ~CON_UNICODE);
 
 	// draw tab completion hint
-	if (key_tabhint[0])
+	if (!*text && key_tabhint[0])
 	{
 		GL_SetCanvasColor (1.0f, 1.0f, 1.0f, 0.75f);
-		for (i = 0; key_tabhint[i] && i + 1 + len - ofs < con_linewidth + 2; i++)
-			Draw_Character (cbx, (i + 1 + len - ofs) << 3, vid.conheight - 16, key_tabhint[i] | 0x80);
+		const char *hint = key_tabhint;
+		for (; i <= con_linewidth && (glyph = Con_ReadGlyph (&hint)); ++i)
+			Draw_Character (cbx, (i + 1) << 3, vid.conheight - 16, glyph & CON_UNICODE ? glyph & ~CON_UNICODE : glyph | 0x80);
 		GL_SetCanvasColor (1.0f, 1.0f, 1.0f, 1.0f);
 	}
 
 	// johnfitz -- new cursor handling
 	if (!((int)((realtime - key_blinktime) * con_cursorspeed) & 1))
 	{
-		i = key_linepos - ofs;
+		i = cursor - ofs;
 		Draw_Pic (cbx, (i + 1) << 3, vid.conheight - 16, key_insert ? pic_ins : pic_ovr, 1.0f, false);
 	}
 }
@@ -2306,7 +2326,6 @@ The typing input line at the bottom should only be drawn if typing is allowed
 void Con_DrawConsole (cb_context_t *cbx, int lines, qboolean drawinput)
 {
 	int			i, x, y, j, sb, rows;
-	const char *text;
 	char		ver[32];
 
 	if (lines <= 0)
@@ -2340,20 +2359,20 @@ void Con_DrawConsole (cb_context_t *cbx, int lines, qboolean drawinput)
 		j = i - con_backscroll;
 		if (j < 0)
 			j = 0;
-		text = con_text + (j % con_totallines) * con_linewidth;
+		const uint32_t *text = Con_GetLine (j);
 		ofs.line = j;
 
 		for (x = 0; x < con_linewidth; x++)
 		{
-			char c = text[x];
+			uint32_t c = text[x];
 			ofs.col = x;
 			if (con_hotlink && Con_OfsInRange (&ofs, &con_hotlink->begin, &con_hotlink->end))
 			{
-				if (keydown[K_MOUSE1])
+				if (keydown[K_MOUSE1] && !(c & CON_UNICODE))
 					c &= 0x7f;
-				Draw_Character (cbx, (x + 1) << 3, y + 2, '_' | (c & 0x80));
+				Draw_Character (cbx, (x + 1) << 3, y + 2, '_' | (c & CON_UNICODE ? 0 : c & 0x80));
 			}
-			Draw_Character (cbx, (x + 1) << 3, y, c);
+			Draw_Character (cbx, (x + 1) << 3, y, c & ~CON_UNICODE);
 		}
 	}
 

@@ -32,3 +32,5 @@ jobs:
         path: |
           build/vkquake
           build/vkquake.dSYM
+          build/qconfont.kfont
+          build/qconfont.png

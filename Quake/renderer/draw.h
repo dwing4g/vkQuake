@@ -43,7 +43,8 @@ typedef enum
 
 // Use float coords and sizes in Draw_XXX to allow sub-pixel precision
 void Draw_Init (void);
-void Draw_Character (cb_context_t *cbx, float x, float y, int num);
+void Draw_Character (cb_context_t *cbx, float x, float y, int glyph);
+void Draw_CharacterRotated (cb_context_t *cbx, float x, float y, int glyph, unsigned rotation);
 void Draw_Pic (cb_context_t *cbx, float x, float y, qpic_t *pic, float alpha, qboolean alpha_blend);
 void Draw_SubPic (cb_context_t *cbx, float x, float y, float w, float h, qpic_t *pic, float s1, float t1, float s2, float t2, float *rgb, float alpha);
 void Draw_SubPicLinear (cb_context_t *cbx, float x, float y, float w, float h, qpic_t *pic, float s1, float t1, float s2, float t2, float *rgb, float alpha);
@@ -55,6 +56,7 @@ void	Draw_TileClear (cb_context_t *cbx, float x, float y, float w, float h);
 void	Draw_Fill (cb_context_t *cbx, float x, float y, float w, float h, int c, float alpha); // johnfitz -- added alpha
 void	Draw_SetOpacity (float opacity);
 void	Draw_FadeScreen (cb_context_t *cbx);
+// The string drawing functions take UTF-8 text.
 void	Draw_String (cb_context_t *cbx, float x, float y, const char *str);
 void	Draw_String_Scaled (cb_context_t *cbx, float x, float y, const char *str, float scale);
 void	Draw_String_3D (cb_context_t *cbx, vec3_t coords, float size, const char *str);

@@ -139,6 +139,7 @@ copy "$(SolutionDir)\..\curl\curl-LICENSE.txt" "$(TargetDir)"</Command>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="..\..\Quake\content\addons.c" />
+    <ClCompile Include="..\..\Quake\renderer\l10n.c" />
     <ClCompile Include="..\..\Quake\sound\bgmusic.c" />
     <ClCompile Include="..\..\Quake\sound\cd_sdl.c">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
@@ -1084,6 +1085,7 @@ copy "$(SolutionDir)\..\curl\curl-LICENSE.txt" "$(TargetDir)"</Command>
     <ClInclude Include="..\..\Quake\renderer\anorms.h" />
     <ClInclude Include="..\..\Quake\core\arch_def.h" />
     <ClInclude Include="..\..\Quake\core\atomics.h" />
+    <ClInclude Include="..\..\Quake\renderer\l10n.h" />
     <ClInclude Include="..\..\Quake\sound\bgmusic.h" />
     <ClInclude Include="..\..\Quake\model\bspfile.h" />
     <ClInclude Include="..\..\Quake\sound\cdaudio.h" />
@@ -1174,6 +1176,14 @@ copy "$(SolutionDir)\..\curl\curl-LICENSE.txt" "$(TargetDir)"</Command>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="..\vkQuake.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <CustomBuild Include="..\..\Misc\qconfont.kfont;..\..\Misc\qconfont.png">
+      <Command>copy /Y "%(FullPath)" "$(TargetDir)%(Filename)%(Extension)"</Command>
+      <Outputs>$(TargetDir)%(Filename)%(Extension)</Outputs>
+      <Message>Copying console font %(Filename)%(Extension)</Message>
+      <LinkObjects>false</LinkObjects>
+    </CustomBuild>
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="embedded.vcxproj">

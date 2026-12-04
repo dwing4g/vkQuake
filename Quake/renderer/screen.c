@@ -188,7 +188,6 @@ for a few moments
 */
 void SCR_CenterPrint (const char *str) // update centerprint data
 {
-	//	strncpy (scr_centerstring, str, sizeof (scr_centerstring) - 1);
 	COM_WordWrap (scr_centerstring, str, sizeof (scr_centerstring), scr_usekfont.value ? 40 : 0);
 	scr_centertime_off = cl.time + scr_centertime.value;
 	scr_centertime_start = cl.time;
@@ -196,12 +195,10 @@ void SCR_CenterPrint (const char *str) // update centerprint data
 	// count the number of lines for centering
 	scr_center_lines = 1;
 	str = scr_centerstring;
-	while (*str)
-	{
-		if (*str == '\n')
+	uint32_t glyph;
+	while ((glyph = UTF8_ReadGlyph (&str)))
+		if (glyph == '\n')
 			scr_center_lines++;
-		str++;
-	}
 }
 
 // From Ironwail: ignore empty padding lines when sizing the background.
@@ -221,9 +218,9 @@ static void SCR_DrawCenterBackground (cb_context_t *cbx, const char *text, int y
 		--end;
 	if (end == text)
 		return;
-	for (const char *p = text; p < end; ++p)
+	for (const char *p = text; p < end;)
 	{
-		if (*p == '\n')
+		if (UTF8_ReadGlyph (&p) == '\n')
 		{
 			width = q_max (width, cols);
 			cols = 0;
@@ -252,13 +249,32 @@ static void SCR_DrawCenterBackground (cb_context_t *cbx, const char *text, int y
 	}
 }
 
-static void SCR_DrawCenterText (cb_context_t *cbx, const char *text, int lines) // actually do the drawing
+static void SCR_DrawCenteredLines (cb_context_t *cbx, const char *start, int y, int remaining)
 {
-	const char *start;
-	int			l;
-	int			j;
-	int			x, y;
-	int			remaining;
+	while (*start)
+	{
+		// scan the width of the line
+		const char *next = start;
+		int columns = 0;
+		uint32_t glyph;
+		while ((glyph = UTF8_ReadGlyph (&next)) && glyph != '\n')
+			++columns;
+		int x = (320 - columns * CHARACTER_SIZE) / 2; // johnfitz -- 320x200 coordinate system
+		for (int j = 0; j < columns; ++j, x += CHARACTER_SIZE)
+		{
+			Draw_Character (cbx, x, y, UTF8_ReadGlyph (&start)); // johnfitz -- stretch overlays
+			if (!remaining--)
+				return;
+		}
+
+		y += CHARACTER_SIZE;
+		start = next;
+	}
+}
+
+static void SCR_DrawCenterText (cb_context_t *cbx, const char *text, int lines)
+{
+	int y, remaining;
 
 	GL_SetCanvas (cbx, CANVAS_MENU); // johnfitz
 
@@ -269,7 +285,6 @@ static void SCR_DrawCenterText (cb_context_t *cbx, const char *text, int lines) 
 		remaining = 9999;
 
 	scr_erase_center = 0;
-	start = text;
 
 	if (lines <= 4)
 		y = 200 * 0.35; // johnfitz -- 320x200 coordinate system
@@ -278,29 +293,8 @@ static void SCR_DrawCenterText (cb_context_t *cbx, const char *text, int lines) 
 	if (crosshair.value)
 		y -= CHARACTER_SIZE;
 
-	SCR_DrawCenterBackground (cbx, start, y);
-
-	do
-	{
-		// scan the width of the line
-		for (l = 0; start[l]; l++)
-			if (start[l] == '\n')
-				break;
-		x = (320 - l * CHARACTER_SIZE) / 2; // johnfitz -- 320x200 coordinate system
-		for (j = 0; j < l; j++, x += CHARACTER_SIZE)
-		{
-			Draw_Character (cbx, x, y, start[j]); // johnfitz -- stretch overlays
-			if (!remaining--)
-				return;
-		}
-
-		y += CHARACTER_SIZE;
-		start += l;
-
-		if (!*start)
-			break;
-		start++; // skip the \n
-	} while (1);
+	SCR_DrawCenterBackground (cbx, text, y);
+	SCR_DrawCenteredLines (cbx, text, y, remaining);
 }
 
 static void SCR_DrawCenterString (cb_context_t *cbx)
@@ -1461,34 +1455,8 @@ qboolean	scr_drawdialog;
 
 static void SCR_DrawNotifyString (cb_context_t *cbx)
 {
-	const char *start;
-	int			l;
-	int			j;
-	int			x, y;
-
 	GL_SetCanvas (cbx, CANVAS_MENU); // johnfitz
-
-	start = scr_notifystring;
-
-	y = 200 * 0.35; // johnfitz -- stretched overlays
-
-	do
-	{
-		// scan the width of the line
-		for (l = 0; start[l]; l++)
-			if (start[l] == '\n')
-				break;
-		x = (320 - l * CHARACTER_SIZE) / 2; // johnfitz -- 320x200 coordinate system
-		for (j = 0; j < l; j++, x += CHARACTER_SIZE)
-			Draw_Character (cbx, x, y, start[j]);
-
-		y += CHARACTER_SIZE;
-		start += l;
-
-		if (!*start)
-			break;
-		start++; // skip the \n
-	} while (1);
+	SCR_DrawCenteredLines (cbx, scr_notifystring, 200 * 0.35, INT_MAX);
 }
 
 /*

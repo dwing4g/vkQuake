@@ -64,10 +64,13 @@ jobs:
             Quake/*.exe
             Quake/*.dll
             Quake/curl-LICENSE.txt
+            Quake/qconfont.kfont
+            Quake/qconfont.png
     - name: Package
       run: |
         set -eu
-        zip -j vkQuake-${{ steps.version.outputs.version }}_windows_arm64.zip Quake/*.exe Quake/*.dll LICENSE.txt Quake/curl-LICENSE.txt
+        zip -j vkQuake-${{ steps.version.outputs.version }}_windows_arm64.zip Quake/*.exe Quake/*.dll LICENSE.txt Quake/curl-LICENSE.txt \
+          Quake/qconfont.kfont Quake/qconfont.png
     - name: Upload package
       uses: actions/upload-artifact@v7
       with:

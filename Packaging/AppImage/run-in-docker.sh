@@ -17,7 +17,8 @@ cd Packaging/AppImage
 rm -rf AppDir
 rm -rf vkquake* vkQuake-*
 
-mkdir -p AppDir/usr/share/licenses/curl
+mkdir -p AppDir/usr/bin AppDir/usr/share/licenses/curl
+cp ../../build/appimage/qconfont.kfont ../../build/appimage/qconfont.png AppDir/usr/bin/
 cp /usr/share/doc/libcurl4/copyright AppDir/usr/share/licenses/curl/
 
 # NO_STRIP keeps the debug info in the binary for symbolizing crash

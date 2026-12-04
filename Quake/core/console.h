@@ -37,6 +37,7 @@ extern char con_lastcenterstring[]; // johnfitz
 
 void	 Con_CheckResize (void);
 void	 Con_Scroll (int lines);
+void	 Con_ScrollToTop (void);
 void	 Con_Init (void);
 void	 Con_DrawConsole (cb_context_t *cbx, int lines, qboolean drawinput);
 void	 Con_Printf (const char *fmt, ...) FUNC_PRINTF (1, 2);

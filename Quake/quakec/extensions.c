@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "quakedef.h"
 #include "core/q_ctype.h"
+#include "renderer/l10n.h"
 
 extern void PF_bprint (void);
 extern void PF_sprint (void);
@@ -4775,15 +4776,14 @@ static qpic_t *DrawQC_CachePic (const char *picname, int picflags)
 
 	return p;
 }
-extern gltexture_t *char_texture;
-static void			DrawQC_CharacterQuad (cb_context_t *cbx, float x, float y, int num, float w, float h, float *rgb, float alpha)
+static void DrawQC_CharacterQuad (cb_context_t *cbx, float x, float y, int num, float w, float h, float *rgb, float alpha)
 {
-	float	 size = 0.0625;
-	float	 frow = (num >> 4) * size;
-	float	 fcol = (num & 15) * size;
+	float uv[4];
+	L10n_GetGlyph ((byte)num, uv);
+	uv[2] -= 0.0128f / (float)uchar_texture->width; // avoid rounding errors
+	uv[3] -= 0.0128f / (float)uchar_texture->height;
 	int		 i;
 	qboolean alpha_blend = alpha < 1.0f;
-	size = 0.0624; // avoid rounding errors...
 
 	VkBuffer	   buffer;
 	VkDeviceSize   buffer_offset;
@@ -4795,26 +4795,26 @@ static void			DrawQC_CharacterQuad (cb_context_t *cbx, float x, float y, int num
 	corner_verts[0].position[0] = x;
 	corner_verts[0].position[1] = y;
 	corner_verts[0].position[2] = 0.0f;
-	corner_verts[0].texcoord[0] = fcol;
-	corner_verts[0].texcoord[1] = frow;
+	corner_verts[0].texcoord[0] = uv[0];
+	corner_verts[0].texcoord[1] = uv[1];
 
 	corner_verts[1].position[0] = x + w;
 	corner_verts[1].position[1] = y;
 	corner_verts[1].position[2] = 0.0f;
-	corner_verts[1].texcoord[0] = fcol + size;
-	corner_verts[1].texcoord[1] = frow;
+	corner_verts[1].texcoord[0] = uv[2];
+	corner_verts[1].texcoord[1] = uv[1];
 
 	corner_verts[2].position[0] = x + w;
 	corner_verts[2].position[1] = y + h;
 	corner_verts[2].position[2] = 0.0f;
-	corner_verts[2].texcoord[0] = fcol + size;
-	corner_verts[2].texcoord[1] = frow + size;
+	corner_verts[2].texcoord[0] = uv[2];
+	corner_verts[2].texcoord[1] = uv[3];
 
 	corner_verts[3].position[0] = x;
 	corner_verts[3].position[1] = y + h;
 	corner_verts[3].position[2] = 0.0f;
-	corner_verts[3].texcoord[0] = fcol;
-	corner_verts[3].texcoord[1] = frow + size;
+	corner_verts[3].texcoord[0] = uv[0];
+	corner_verts[3].texcoord[1] = uv[3];
 
 	for (i = 0; i < 4; ++i)
 	{
@@ -4837,13 +4837,11 @@ static void			DrawQC_CharacterQuad (cb_context_t *cbx, float x, float y, int num
 	else
 		R_BindGraphicsPipeline (cbx, PIPELINE_BASIC_ALPHATEST);
 	vulkan_globals.vk_cmd_bind_descriptor_sets (
-		cbx->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vulkan_globals.basic_pipeline_layout.handle, 0, 1, &char_texture->descriptor_set, 0, NULL);
+		cbx->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vulkan_globals.basic_pipeline_layout.handle, 0, 1, &uchar_texture->descriptor_set, 0, NULL);
 	vulkan_globals.vk_cmd_draw (cbx->cb, 6, 1, 0, 0);
 }
 static void PF_cl_drawcharacter (void)
 {
-	extern gltexture_t *char_texture;
-
 	float *pos = G_VECTOR (OFS_PARM0);
 	int	   charcode = (int)G_FLOAT (OFS_PARM1) & 0xff;
 	float *size = G_VECTOR (OFS_PARM2);
@@ -5074,7 +5072,7 @@ static void PF_cl_drawfill (void)
 	vulkan_globals.vk_cmd_bind_vertex_buffers (cbx->cb, 0, 1, &buffer, &buffer_offset);
 	R_BindGraphicsPipeline (cbx, PIPELINE_BASIC_NOTEX_BLEND);
 	vulkan_globals.vk_cmd_bind_descriptor_sets (
-		cbx->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vulkan_globals.basic_pipeline_layout.handle, 0, 1, &char_texture->descriptor_set, 0, NULL);
+		cbx->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vulkan_globals.basic_pipeline_layout.handle, 0, 1, &uchar_texture->descriptor_set, 0, NULL);
 	vulkan_globals.vk_cmd_draw (cbx->cb, 6, 1, 0, 0);
 }
 
